@@ -29,10 +29,13 @@ func checkProgress(dirname string) (int64, error) {
 func subDirsize(dirname string) (int64, error) {
 	var size int64
 	err := filepath.Walk(dirname, func(_ string, info os.FileInfo, err error) error {
-		if !info.IsDir() {
+		if err != nil {
+			return err
+		}
+		if info != nil && !info.IsDir() {
 			size += info.Size()
 		}
-		return err
+		return nil
 	})
 
 	return size, err

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -26,6 +27,8 @@ type Pget struct {
 	timeout   int
 	useragent string
 	referer   string
+	recursive bool
+	level     int
 }
 
 // New for pget package
@@ -41,6 +44,10 @@ func New() *Pget {
 func (pget *Pget) Run(ctx context.Context, version string, args []string) error {
 	if err := pget.Ready(version, args); err != nil {
 		return errTop(err)
+	}
+
+	if pget.recursive {
+		return pget.RunRecursive(ctx, version)
 	}
 
 	// TODO(codehex): calc maxIdleConnsPerHost
@@ -133,6 +140,9 @@ func (pget *Pget) Ready(version string, args []string) error {
 		pget.referer = opts.Referer
 	}
 
+	pget.recursive = opts.Recursive
+	pget.level = opts.Level
+
 	return nil
 }
 
@@ -199,6 +209,121 @@ func (pget *Pget) parseURLs() error {
 
 		if len(pget.URLs) < 1 {
 			return errors.New("urls not found in the arguments passed")
+		}
+	}
+
+	return nil
+}
+
+type crawlTarget struct {
+	url   *url.URL
+	depth int
+}
+
+func (pget *Pget) RunRecursive(ctx context.Context, version string) error {
+	if len(pget.URLs) == 0 {
+		return errors.New("URL is required")
+	}
+
+	client := newDownloadClient(16)
+	
+	// We only support one base URL for recursive download for now
+	startURLStr := pget.URLs[0]
+	baseURL, err := url.Parse(startURLStr)
+	if err != nil {
+		return errors.Wrap(err, "failed to parse start URL")
+	}
+
+	queue := []crawlTarget{{url: baseURL, depth: 0}}
+	visited := make(map[string]bool)
+
+	for len(queue) > 0 {
+		target := queue[0]
+		queue = queue[1:]
+
+		uStr := target.url.String()
+		if visited[uStr] {
+			continue
+		}
+		visited[uStr] = true
+
+		if target.depth > pget.level {
+			continue
+		}
+
+		fmt.Fprintf(stdout, "Crawling: %s (depth: %d)\n", uStr, target.depth)
+
+		// 1. Check if it's a file or HTML
+		checkTarget, err := Check(ctx, &CheckConfig{
+			URLs:    []string{uStr},
+			Timeout: time.Duration(pget.timeout) * time.Second,
+			Client:  client,
+		})
+		if err != nil {
+			fmt.Fprintf(stdout, "Warning: failed to check %s: %v\n", uStr, err)
+			continue
+		}
+
+		// 2. Prepare local path
+		// We want to mirror the structure. If pget.Output is set, we use it as the root.
+		root := pget.Output
+		if root == "" {
+			root = "."
+		}
+
+		localPath := filepath.Join(root, target.url.Host, target.url.Path)
+		// If it's a directory-like URL, use index.html
+		if strings.HasSuffix(target.url.Path, "/") || target.url.Path == "" || !strings.Contains(filepath.Base(target.url.Path), ".") {
+			localPath = filepath.Join(localPath, "index.html")
+		}
+		
+		dir, filename := filepath.Split(localPath)
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			return errors.Wrapf(err, "failed to create directory %s", dir)
+		}
+
+		// 3. Download
+		opts := []DownloadOption{
+			WithUserAgent(pget.useragent, version),
+			WithReferer(pget.referer),
+		}
+
+		err = Download(ctx, &DownloadConfig{
+			Filename:      filename,
+			Dirname:       dir,
+			ContentLength: checkTarget.ContentLength,
+			Procs:         pget.Procs,
+			URLs:          []string{uStr},
+			Client:        client,
+		}, opts...)
+		if err != nil {
+			fmt.Fprintf(stdout, "Warning: failed to download %s: %v\n", uStr, err)
+			continue
+		}
+
+		// 4. If it was an HTML file, parse for links
+		if target.depth < pget.level {
+			// Read the downloaded file to parse links
+			f, err := os.Open(filepath.Join(dir, filename))
+			if err != nil {
+				continue
+			}
+			
+			links, err := extractLinks(f, target.url)
+			f.Close()
+			if err != nil {
+				continue
+			}
+
+			for _, link := range links {
+				linkURL, err := url.Parse(link)
+				if err != nil {
+					continue
+				}
+				if shouldCrawl(baseURL, linkURL) {
+					queue = append(queue, crawlTarget{url: linkURL, depth: target.depth + 1})
+				}
+			}
 		}
 	}
 
