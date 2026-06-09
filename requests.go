@@ -119,12 +119,10 @@ func getMirrorInfo(ctx context.Context, client *http.Client, url string) (*mirro
 		return nil, errors.Wrap(err, "failed to head request")
 	}
 
-	if resp.Header.Get("Accept-Ranges") != "bytes" {
-		return nil, errors.New("does not support range request")
-	}
-
-	if resp.ContentLength <= 0 {
-		return nil, errors.New("invalid content length")
+	// Some servers might return 0 or -1 for Content-Length for dynamic content
+	contentLength := resp.ContentLength
+	if contentLength < 0 {
+		contentLength = 0
 	}
 
 	filename := ""
@@ -139,14 +137,14 @@ func getMirrorInfo(ctx context.Context, client *http.Client, url string) (*mirro
 	if isNotLastURL(_url, url) {
 		return &mirrorInfo{
 			RetrievedURL:  _url,
-			ContentLength: resp.ContentLength,
+			ContentLength: contentLength,
 			Filename:      filename,
 		}, nil
 	}
 
 	return &mirrorInfo{
 		RetrievedURL:  url,
-		ContentLength: resp.ContentLength,
+		ContentLength: contentLength,
 		Filename:      filename,
 	}, nil
 }

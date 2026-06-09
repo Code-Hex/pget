@@ -15,6 +15,7 @@ Multi-Connection Download using parallel requests.
 
 - Fast
 - Resumable
+- Recursive (mirroring directory structure)
 - Cross-compiled (windows, linux, macOS)
 
 This is an example to download [linux kernel](https://www.kernel.org/). It will be finished between 15s.
@@ -59,6 +60,16 @@ You can do this
 
     cat list.txt | pget -p 2
 
+### Recursive Download
+
+Download a directory recursively (similar to `wget -r`).
+
+    $ pget -r http://example.com/dir/
+
+You can also specify the recursion depth (default is 5).
+
+    $ pget -r -l 2 http://example.com/dir/
+
 ## Options
 
 ```
@@ -68,7 +79,9 @@ You can do this
   -o,  --output <filename>      output file to <filename>
   -t,  --timeout <seconds>      timeout of checking request in seconds
   -u,  --user-agent <agent>     identify as <agent>
-  -r,  --referer <referer>      identify as <referer>
+  --referer <referer>           identify as <referer>
+  -r,  --recursive               recursive download
+  -l,  --level <num>             maximum recursion depth (default 5)
   --check-update                check if there is update available
   --trace                       display detail error messages
 ```

@@ -139,18 +139,18 @@ func WithReferer(referer string) DownloadOption {
 }
 
 func Download(ctx context.Context, c *DownloadConfig, opts ...DownloadOption) error {
-	partialDir := getPartialDirname(c.Dirname, c.Filename, c.Procs)
-
-	// create download location
-	if err := os.MkdirAll(partialDir, 0755); err != nil {
-		return errors.Wrap(err, "failed to mkdir for download location")
-	}
-
 	c.makeRequestOption = &makeRequestOption{}
 
 	for _, opt := range opts {
 		opt(c)
 	}
+
+	// Fallback to sequential download if ContentLength is unknown or only 1 proc is requested
+	if c.ContentLength <= 0 || c.Procs <= 1 {
+		return sequentialDownload(ctx, c)
+	}
+
+	partialDir := getPartialDirname(c.Dirname, c.Filename, c.Procs)
 
 	tasks := assignTasks(&assignTasksConfig{
 		Procs:         c.Procs,
@@ -277,6 +277,49 @@ func bindFiles(c *DownloadConfig, partialDir string) error {
 	// RemoveAll reason: will create .DS_Store in download location if execute on mac
 	if err := os.RemoveAll(partialDir); err != nil {
 		return errors.Wrap(err, "failed to remove download location")
+	}
+
+	return nil
+}
+
+func sequentialDownload(ctx context.Context, c *DownloadConfig) error {
+	destPath := filepath.Join(c.Dirname, c.Filename)
+	output, err := os.Create(destPath)
+	if err != nil {
+		return errors.Wrapf(err, "failed to create: %s", destPath)
+	}
+	defer output.Close()
+
+	req, err := http.NewRequest("GET", c.URLs[0], nil)
+	if err != nil {
+		return errors.Wrap(err, "failed to make request")
+	}
+	req = req.WithContext(ctx)
+
+	// set useragent
+	req.Header.Set("User-Agent", c.makeRequestOption.useragent)
+
+	// set referer
+	if c.makeRequestOption.referer != "" {
+		req.Header.Set("Referer", c.makeRequestOption.referer)
+	}
+
+	resp, err := c.Client.Do(req)
+	if err != nil {
+		return errors.Wrap(err, "failed to get response")
+	}
+	defer resp.Body.Close()
+
+	var bar *pb.ProgressBar
+	var rd io.Reader = resp.Body
+	if c.ContentLength > 0 {
+		bar = pb.Start64(c.ContentLength).SetWriter(stdout).Set(pb.Bytes, true)
+		defer bar.Finish()
+		rd = bar.NewProxyReader(resp.Body)
+	}
+
+	if _, err := io.Copy(output, rd); err != nil {
+		return errors.Wrap(err, "failed to write response body")
 	}
 
 	return nil

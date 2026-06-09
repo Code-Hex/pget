@@ -16,9 +16,11 @@ type Options struct {
 	Output        string `short:"o" long:"output"`
 	Timeout       int    `short:"t" long:"timeout" default:"10"`
 	UserAgent     string `short:"u" long:"user-agent"`
-	Referer       string `short:"r" long:"referer"`
+	Referer       string `long:"referer"`
 	Update        bool   `long:"check-update"`
 	Trace         bool   `long:"trace"`
+	Recursive     bool   `short:"r" long:"recursive"`
+	Level         int    `short:"l" long:"level" default:"5"`
 }
 
 func (opts *Options) parse(argv []string, version string) ([]string, error) {
@@ -45,7 +47,9 @@ func (opts Options) usage(version string) []byte {
   -o,  --output <filename>      output file to <filename>
   -t,  --timeout <seconds>      timeout of checking request in seconds (default 10s)
   -u,  --user-agent <agent>     identify as <agent>
-  -r,  --referer <referer>      identify as <referer>
+  --referer <referer>           identify as <referer>
+  -r,  --recursive               recursive download
+  -l,  --level <num>             maximum recursion depth (default 5)
   --check-update                check if there is update available
   --trace                       display detail error messages
 `, version)
@@ -58,7 +62,7 @@ func (opts Options) isupdate(version string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	fmt.Fprintf(&buf, result+"\n")
+	fmt.Fprintf(&buf, "%s\n", result)
 
 	return buf.Bytes(), nil
 }
